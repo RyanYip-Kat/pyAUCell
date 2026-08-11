@@ -1,0 +1,3 @@
+{
+  "tests/test_rankings.py::test_rank_one_is_highest_expression": true
+}

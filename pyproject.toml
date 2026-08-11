@@ -1,0 +1,52 @@
+[project]
+name = "pyaucell"
+version = "0.1.0"
+description = "AUCell: Analysis of gene set activity in single-cell RNA-seq data (Python port of the R AUCell package)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "pyaucell developers" }]
+keywords = ["single-cell", "scRNA-seq", "AUC", "gene-set", "signature", "enrichment"]
+dependencies = [
+    # A lower bound on scanpy is required: uv's fresh resolution otherwise
+    # backtracks to scanpy 1.9.8, whose numba/llvmlite stack does not support
+    # Python >= 3.12.
+    "scanpy>=1.10",
+    "anndata",
+    "numpy",
+    "pandas",
+    "scipy",
+    "scikit-learn",
+    "matplotlib",
+    "seaborn",
+    "networkx",
+    "joblib",
+    "rdata",
+]
+
+[project.optional-dependencies]
+# Extra dependencies for running the test suite.
+test = ["pytest"]
+# Extra dependencies for development (linting, ...).
+dev = [
+    "pytest",
+    "pyflakes",
+]
+
+[dependency-groups]
+dev = ["pytest", "pyflakes"]
+
+[project.urls]
+# TODO: replace with the pyaucell repository once published
+Homepage = "https://github.com/aertslab/AUCell"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pyaucell"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
