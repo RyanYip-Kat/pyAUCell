@@ -28,6 +28,12 @@ from pyaucell._config import DEFAULT_N_JOBS
 from pyaucell._utils import MatrixT, parallel_map
 from pyaucell.results import AUCellResult
 
+#: Above this number of cells the per-gene-set AUC distribution is subsampled
+#: before fitting the density / Gaussian mixtures / KS test.  The threshold is
+#: a distributional estimate, so a few thousand points give essentially the
+#: same result while bounding the runtime on full-size datasets.
+_THRESHOLD_MAX_SAMPLES = 10_000
+
 
 @dataclass
 class ThresholdResult:
@@ -272,6 +278,16 @@ def _threshold_for_row(
     """Port of ``.auc_assignmnetThreshold_v6`` for a single AUC vector."""
     auc = np.asarray(auc, dtype=float).ravel()
     n_cells = len(auc)
+    # On large datasets the threshold is a distributional estimate: subsample
+    # to bound the cost of the density / Gaussian-mixture / KS steps.  The cell
+    # assignment itself is computed on the full AUC vector by the caller, and
+    # the qnorm probabilities below keep the full cell count (as in R).
+    if n_cells > _THRESHOLD_MAX_SAMPLES:
+        idx = np.random.default_rng(seed).choice(
+            n_cells, _THRESHOLD_MAX_SAMPLES, replace=False
+        )
+        auc = auc[idx]
+    n_used = len(auc)
     skip_global = True
     skip_red = False
     skip_small_dens = False
@@ -282,17 +298,17 @@ def _threshold_for_row(
 
     # R: signif(sum(auc > 0.20)/length(auc), 2) — round to 2 *significant*
     # digits (not 2 decimals).
-    high_val_cells = float(f"{(auc > 0.20).sum() / n_cells:.2g}")
+    high_val_cells = float(f"{(auc > 0.20).sum() / n_used:.2g}")
     if high_val_cells < 0.05:
         comment += (
             f"Few cells have high AUC values "
             f"({high_val_cells}% cells with AUC> 0.20). "
         )
 
-    if (auc == 0).sum() > n_cells * not_pop_percent:
+    if (auc == 0).sum() > n_used * not_pop_percent:
         skip_global = False
         comment += (
-            f"{round((auc == 0).sum() / n_cells * 100)}% "
+            f"{round((auc == 0).sum() / n_used * 100)}% "
             f"(more than {not_pop_percent}%) of AUC are zero. "
         )
 
@@ -362,7 +378,7 @@ def _threshold_for_row(
     k3 = _fit_mixture(sorted_auc, k=3, seed=seed)
 
     if k2 is None and k3 is None:
-        if (auc == 0).sum() < n_cells * not_pop_percent * 0.5:
+        if (auc == 0).sum() < n_used * not_pop_percent * 0.5:
             skip_global = False
     if k2 is not None:
         mu, sigma, lam = k2
@@ -464,8 +480,13 @@ def _r_density(x: np.ndarray, adjust: float = 2.0, n: int = 512, cut: float = 0.
     lo = float(np.min(x)) - cut * bw
     hi = float(np.max(x)) + cut * bw
     grid = np.linspace(lo, hi, n)
-    z = (grid[:, None] - x[None, :]) / bw
-    y = np.sum(np.exp(-0.5 * z**2) / np.sqrt(2 * np.pi), axis=1) / (n_pts * bw)
+    # float32 halves the (n x n_pts) workspace and speeds up the kernel sum on
+    # large inputs, with negligible effect on the density values.
+    z = (grid[:, None].astype(np.float32) - x[None, :].astype(np.float32)) / bw
+    y = (
+        np.sum(np.exp(-0.5 * z**2) / np.sqrt(2 * np.pi), axis=1, dtype=np.float64)
+        / (n_pts * bw)
+    )
     return grid, y
 
 
@@ -493,7 +514,7 @@ def _fit_mixture(
                 n_components=k,
                 random_state=seed,
                 covariance_type="full",
-                max_iter=1000,
+                max_iter=200,
             ).fit(x2)
         mu = gmm.means_[:, 0]
         sigma = np.sqrt(gmm.covariances_[:, 0, 0])
